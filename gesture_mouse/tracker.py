@@ -1,0 +1,112 @@
+"""Webcam hand tracking with the MediaPipe Hand Landmarker (Tasks API)."""
+from __future__ import annotations
+
+import time
+import urllib.request
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/"
+             "float16/latest/hand_landmarker.task")
+MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "hand_landmarker.task"
+
+
+def ensure_model(path: Path = MODEL_PATH) -> Path:
+    """Downloads Google's ~7.5 MB hand model once. It is git-ignored, so it never goes to GitHub."""
+    if not path.exists() or path.stat().st_size < 1_000_000:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        urllib.request.urlretrieve(MODEL_URL, tmp)
+        tmp.replace(path)
+    return path
+
+
+class HandTracker:
+    def __init__(self, max_hands: int = 1):
+        import mediapipe as mp
+        from mediapipe.tasks import python as mpt
+        from mediapipe.tasks.python import vision
+
+        self.mp = mp
+        opts = vision.HandLandmarkerOptions(
+            base_options=mpt.BaseOptions(model_asset_path=str(ensure_model())),
+            running_mode=vision.RunningMode.VIDEO,
+            num_hands=max_hands,
+            min_hand_detection_confidence=0.6,
+            min_hand_presence_confidence=0.6,
+            min_tracking_confidence=0.5,
+        )
+        self.landmarker = vision.HandLandmarker.create_from_options(opts)
+        self._t0 = time.monotonic()
+        self._last_ms = -1
+
+    def detect(self, frame_bgr: np.ndarray):
+        """Returns 21 (x, y) normalized landmarks of the first hand, or None."""
+        # MediaPipe shrinks the image internally anyway; handing it a 320-px copy saves CPU. Landmarks are
+        # normalized (0..1), so they still line up with the full-size frame.
+        small = cv2.resize(frame_bgr, (320, int(320 * frame_bgr.shape[0] / frame_bgr.shape[1])),
+                           interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+        image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
+        ms = int((time.monotonic() - self._t0) * 1000)
+        ms = max(ms, self._last_ms + 1)        # timestamps must strictly increase
+        self._last_ms = ms
+        res = self.landmarker.detect_for_video(image, ms)
+        if not res.hand_landmarks:
+            return None
+        return [(p.x, p.y) for p in res.hand_landmarks[0]]
+
+    def close(self):
+        self.landmarker.close()
+
+
+class LatestFrameReader:
+    """Reads the camera in its own thread and always hands out the newest frame, so hand detection never
+    waits for the camera (roughly doubles the frame rate on a laptop CPU)."""
+
+    def __init__(self, cap: cv2.VideoCapture):
+        import threading
+        self.cap, self.frame, self.ok, self.count = cap, None, True, 0
+        self._cv = threading.Condition()
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self):
+        while self._running:
+            ok, f = self.cap.read()
+            with self._cv:
+                self.ok = ok
+                if ok:
+                    self.frame, self.count = f, self.count + 1
+                self._cv.notify_all()
+            if not ok:
+                break
+
+    def read(self, last_count: int = 0, timeout: float = 5.0):
+        """Waits for a frame newer than `last_count`. Returns (ok, frame, count)."""
+        with self._cv:
+            self._cv.wait_for(lambda: self.count != last_count or not self.ok, timeout)
+            return (self.ok and self.frame is not None), self.frame, self.count
+
+    def release(self):
+        self._running = False
+        self._thread.join(timeout=1)
+        self.cap.release()
+
+
+def open_camera(index: int = 0, width: int = 640, height: int = 480) -> cv2.VideoCapture:
+    """On Windows, Media Foundation (MSMF) delivers ~30 FPS where DirectShow often gives only ~10 FPS."""
+    cap = None
+    for api in (getattr(cv2, "CAP_MSMF", None), getattr(cv2, "CAP_DSHOW", None), cv2.CAP_ANY):
+        if api is None:
+            continue
+        cap = cv2.VideoCapture(index, api)
+        if cap.isOpened():
+            break
+        cap.release()
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    return cap

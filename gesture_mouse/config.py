@@ -1,0 +1,22 @@
+"""All tunable numbers in one place. Distances are relative to hand size, so they work near or far from the camera."""
+from dataclasses import dataclass
+
+
+@dataclass
+class Settings:
+    # Part of the camera image that maps to the whole screen (normalized 0..1). A smaller box means less
+    # hand movement is needed to reach the screen edges.
+    box_left: float = 0.20
+    box_right: float = 0.80
+    box_top: float = 0.15
+    box_bottom: float = 0.70
+
+    smoothing: float = 5.0          # 1 = raw (jittery), higher = smoother but slower cursor
+    pinch_on: float = 0.28          # thumb-finger distance / hand size below which a pinch starts
+    pinch_off: float = 0.40         # ...and above which it ends (hysteresis prevents flicker)
+    drag_hold_s: float = 0.45       # holding a thumb-index pinch longer than this starts a drag
+    click_cooldown_s: float = 0.6   # minimum time between two right/double clicks
+    stable_frames: int = 2          # a gesture must be seen this many frames in a row before it acts
+    scroll_deadzone: float = 0.04   # vertical movement (fraction of image) ignored in scroll mode
+    scroll_gain: float = 1200.0     # scroll speed
+    scroll_interval_s: float = 0.05

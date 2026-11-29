@@ -1,0 +1,3 @@
+# Only what the unit tests need (they never touch the camera or the mouse). Used by GitHub Actions.
+numpy>=1.26
+pytest>=8.0

@@ -1,0 +1,12 @@
+# Downloaded automatically on first run (~7.5 MB) — never committed
+models/
+# Python / environments / caches
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+*.log
+# Never commit secrets or personal files
+.env
+*.key

@@ -1,0 +1,255 @@
+"""Desktop app: live webcam feed, detected gesture, cursor-control status, Start / Stop.
+
+Run:  python -m gesture_mouse.app
+"""
+from __future__ import annotations
+
+import time
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+import cv2
+from PIL import Image, ImageTk
+
+from .config import Settings
+from .engine import GestureEngine
+from .gestures import HAND_CONNECTIONS, Gesture
+
+BG, PANEL, INK, MUTED, ACCENT, GOOD, WARN, BAD = ("#0f172a", "#111c33", "#e5edf9", "#93a4c3", "#38bdf8",
+                                                   "#22c55e", "#f59e0b", "#ef4444")
+GUIDE = [
+    ("☝  Index finger up", "Move cursor"),
+    ("🤏  Thumb + index pinch", "Left click (quick)"),
+    ("🤏  Hold thumb + index", "Drag & drop"),
+    ("🤌  Thumb + middle pinch", "Right click"),
+    ("👌  Thumb + ring pinch", "Double click"),
+    ("✌  Index + middle up", "Scroll (move hand up/down)"),
+    ("✊ / 🖐  Fist or open palm", "Pause"),
+]
+GESTURE_COLOR = {Gesture.MOVE: ACCENT, Gesture.SCROLL: "#a78bfa", Gesture.PINCH_INDEX: GOOD,
+                 Gesture.PINCH_MIDDLE: WARN, Gesture.PINCH_RING: "#f472b6"}
+
+
+class Pipeline:
+    """Camera -> hand tracker -> gesture engine -> mouse.
+
+    The camera is read in a helper thread (LatestFrameReader), but hand detection runs on the GUI thread from a
+    Tk timer: MediaPipe's native code can deadlock when it is called from a worker thread while Tk is running.
+    One detection takes ~30 ms, so the window stays responsive.
+    """
+
+    def __init__(self, settings: Settings, camera_index: int = 0):
+        from .mouse import PyAutoGUIMouse
+        from .tracker import HandTracker, LatestFrameReader, open_camera
+        self.mouse = PyAutoGUIMouse()
+        self.engine = GestureEngine(*self.mouse.screen_size(), settings)
+        self.tracker = HandTracker()
+        raw = open_camera(camera_index)
+        if not raw.isOpened():
+            self.tracker.close()
+            raise RuntimeError("Could not open the webcam. Close other apps using the camera and try again.")
+        self.cap = LatestFrameReader(raw)
+        self.count, self.frames, self.t_fps, self.fps = 0, 0, time.time(), 0.0
+
+    def step(self, control_mouse: bool):
+        """Process the newest frame. Returns the display payload, or None if no new frame has arrived yet."""
+        ok, frame, count = self.cap.read(self.count, timeout=0.005)
+        if count == self.count:
+            if not self.cap.ok:
+                raise RuntimeError("The webcam stopped sending frames.")
+            return None
+        self.count = count
+        frame = cv2.flip(frame, 1)                       # mirror: move right -> cursor right
+        lm = self.tracker.detect(frame)
+        actions = self.engine.update(lm, time.time())
+        if control_mouse:
+            self.mouse.run(actions)
+        elif self.mouse.down:
+            self.mouse.release()
+        self.frames += 1
+        if time.time() - self.t_fps >= 1:
+            self.fps, self.frames, self.t_fps = self.frames / (time.time() - self.t_fps), 0, time.time()
+        draw_overlay(frame, lm, self.engine)
+        st = self.engine.state
+        return frame, st.gesture, st.status, st.last_action, st.cursor, st.dragging, self.fps, lm is not None
+
+    def close(self):
+        self.mouse.release()
+        self.cap.release()
+        self.tracker.close()
+
+
+def draw_overlay(frame, lm, engine: GestureEngine):
+    h, w = frame.shape[:2]
+    c = engine.cfg
+    cv2.rectangle(frame, (int(c.box_left * w), int(c.box_top * h)), (int(c.box_right * w), int(c.box_bottom * h)),
+                  (248, 189, 56), 2)
+    cv2.putText(frame, "control area", (int(c.box_left * w) + 6, int(c.box_top * h) + 20),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (248, 189, 56), 1, cv2.LINE_AA)
+    if lm is None:
+        return
+    pts = [(int(x * w), int(y * h)) for x, y in lm]
+    for a, b in HAND_CONNECTIONS:
+        cv2.line(frame, pts[a], pts[b], (230, 230, 230), 2, cv2.LINE_AA)
+    for i, p in enumerate(pts):
+        cv2.circle(frame, p, 6 if i in (4, 8, 12, 16) else 4, (94, 197, 34) if i == 8 else (56, 189, 248), -1, cv2.LINE_AA)
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("AI Virtual Mouse — Hand Gesture Control")
+        self.configure(bg=BG)
+        self.minsize(1080, 620)
+        self.settings = Settings()
+        self.control_mouse = tk.BooleanVar(value=True)
+        self.pipeline: Pipeline | None = None
+        self._build()
+        self.bind("<Escape>", lambda e: self.stop())
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.after(30, self.poll)
+
+    # ------------------------------------------------------------------ layout
+    def _build(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TScale", background=PANEL)
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=20, pady=(16, 8))
+        tk.Label(head, text="🖐  AI Virtual Mouse", font=("Segoe UI", 20, "bold"), fg=INK, bg=BG).pack(side="left")
+        tk.Label(head, text="Control your computer with hand gestures · OpenCV + MediaPipe + PyAutoGUI",
+                 font=("Segoe UI", 10), fg=MUTED, bg=BG).pack(side="left", padx=14, pady=(8, 0))
+
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+        left = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground="#1e2b47")
+        left.pack(side="left", fill="both", expand=True)
+        self.video = tk.Label(left, bg="#000", text="Camera is off — press Start", fg=MUTED,
+                              font=("Segoe UI", 13), width=80, height=24)
+        self.video.pack(padx=12, pady=12, fill="both", expand=True)
+
+        right = tk.Frame(body, bg=PANEL, width=360, highlightthickness=1, highlightbackground="#1e2b47")
+        right.pack(side="left", fill="y", padx=(14, 0))
+        right.pack_propagate(False)
+
+        def label(text, size=10, color=MUTED, bold=False, pady=(10, 0)):
+            w = tk.Label(right, text=text, font=("Segoe UI", size, "bold" if bold else "normal"), fg=color,
+                         bg=PANEL, anchor="w", justify="left", wraplength=320)
+            w.pack(fill="x", padx=18, pady=pady)
+            return w
+
+        label("STATUS", 9, bold=True, pady=(16, 0))
+        self.lbl_run = label("● Stopped", 15, BAD, True, (2, 0))
+        label("DETECTED GESTURE", 9, bold=True)
+        self.lbl_gesture = label("—", 18, INK, True, (2, 0))
+        self.lbl_status = label("Press Start to turn on the camera", 10, MUTED, False, (2, 0))
+        label("CURSOR CONTROL", 9, bold=True)
+        self.lbl_cursor = label("Off", 11, INK, False, (2, 0))
+        self.lbl_last = label("Last action: —", 10, MUTED, False, (2, 0))
+        self.lbl_fps = label("FPS: —", 10, MUTED, False, (2, 0))
+
+        btns = tk.Frame(right, bg=PANEL)
+        btns.pack(fill="x", padx=18, pady=(14, 4))
+        self.btn_start = tk.Button(btns, text="▶  Start", command=self.start, bg=GOOD, fg="#04130a",
+                                   activebackground="#16a34a", font=("Segoe UI", 11, "bold"), relief="flat", height=2)
+        self.btn_start.pack(side="left", fill="x", expand=True)
+        self.btn_stop = tk.Button(btns, text="■  Stop", command=self.stop, bg="#334155", fg=INK, state="disabled",
+                                  activebackground="#475569", font=("Segoe UI", 11, "bold"), relief="flat", height=2)
+        self.btn_stop.pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+        tk.Checkbutton(right, text="Control the real mouse (untick = preview only)", variable=self.control_mouse,
+                       bg=PANEL, fg=INK, selectcolor=BG, activebackground=PANEL, activeforeground=INK,
+                       font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=14, pady=(6, 0))
+        tk.Label(right, text="Smoothness (higher = steadier, slower)", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=18, pady=(8, 0))
+        self.smooth = tk.Scale(right, from_=1, to=10, orient="horizontal", bg=PANEL, fg=INK, troughcolor=BG,
+                               highlightthickness=0, command=lambda v: setattr(self.settings, "smoothing", float(v)))
+        self.smooth.set(self.settings.smoothing)
+        self.smooth.pack(fill="x", padx=18)
+
+        label("GESTURE GUIDE", 9, bold=True, pady=(10, 2))
+        for g, a in GUIDE:
+            row = tk.Frame(right, bg=PANEL)
+            row.pack(fill="x", padx=18, pady=1)
+            tk.Label(row, text=g, bg=PANEL, fg=INK, font=("Segoe UI", 9), anchor="w", width=24).pack(side="left")
+            tk.Label(row, text=a, bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(side="left")
+        label("Esc = Stop · Emergency stop: push the cursor into any screen corner", 8, MUTED, False, (10, 10))
+
+    # ------------------------------------------------------------------ actions
+    def start(self):
+        if self.pipeline is not None:
+            return
+        self.lbl_run.config(text="● Starting…", fg=WARN)
+        self.lbl_status.config(text="Opening the camera and loading the hand model…")
+        self.btn_start.config(state="disabled")
+        self.btn_stop.config(state="normal")
+        self.after(50, self._open)            # let the window repaint "Starting…" first
+
+    def _open(self):
+        try:
+            self.pipeline = Pipeline(self.settings)
+        except Exception as e:
+            self._fail(e)
+            return
+        self.lbl_run.config(text="● Running", fg=GOOD)
+
+    def _fail(self, err: Exception):
+        self.stop()
+        name = type(err).__name__
+        msg = ("Emergency stop: the cursor reached a screen corner (PyAutoGUI fail-safe)."
+               if name == "FailSafeException" else f"{name}: {err}")
+        messagebox.showwarning("Virtual mouse stopped", msg)
+
+    def stop(self):
+        if self.pipeline is not None:
+            try:
+                self.pipeline.close()
+            finally:
+                self.pipeline = None
+        self.lbl_run.config(text="● Stopped", fg=BAD)
+        self.lbl_gesture.config(text="—", fg=INK)
+        self.lbl_status.config(text="Press Start to turn on the camera")
+        self.lbl_cursor.config(text="Off")
+        self.btn_start.config(state="normal")
+        self.btn_stop.config(state="disabled")
+        self.video.config(image="", text="Camera is off — press Start")
+        self.video.image = None
+
+    def poll(self):
+        self.after(5, self.poll)
+        if self.pipeline is None:
+            return
+        try:
+            payload = self.pipeline.step(self.control_mouse.get())
+        except Exception as e:  # includes PyAutoGUI's corner fail-safe
+            self._fail(e)
+            return
+        if payload is None:
+            return
+        frame, gesture, status, last, cursor, dragging, fps, has_hand = payload
+        self.lbl_gesture.config(text=gesture.value, fg=GESTURE_COLOR.get(gesture, INK if has_hand else MUTED))
+        self.lbl_status.config(text=status)
+        ctrl = "ON — moving the real cursor" if self.control_mouse.get() else "Preview only (mouse not moved)"
+        self.lbl_cursor.config(text=f"{ctrl}\nCursor: {cursor if cursor else '—'}{'   · DRAGGING' if dragging else ''}")
+        self.lbl_last.config(text=f"Last action: {last or '—'}")
+        self.lbl_fps.config(text=f"FPS: {fps:.0f}")
+        vw, vh = max(self.video.winfo_width(), 320), max(self.video.winfo_height(), 240)
+        h, wd = frame.shape[:2]
+        s = min(vw / wd, vh / h, 1.0)          # never upscale: drawing a bigger image costs FPS
+        img = frame if s >= 0.999 else cv2.resize(frame, (int(wd * s), int(h * s)), interpolation=cv2.INTER_AREA)
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        photo = ImageTk.PhotoImage(Image.fromarray(img))
+        self.video.config(image=photo, text="")
+        self.video.image = photo
+
+    def on_close(self):
+        self.stop()
+        self.destroy()
+
+
+def main():
+    App().mainloop()
+
+
+if __name__ == "__main__":
+    main()

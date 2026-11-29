@@ -1,0 +1,6 @@
+# OpenCV comes as opencv-contrib-python, the same package MediaPipe depends on, so it is installed only once.
+mediapipe>=0.10.20
+opencv-contrib-python>=4.9
+pyautogui>=0.9.54
+numpy>=1.26
+pillow>=10.0
