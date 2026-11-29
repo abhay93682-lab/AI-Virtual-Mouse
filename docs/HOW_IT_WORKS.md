@@ -44,7 +44,8 @@ than 0.40 × hand size. This stops a click from flickering on and off when your 
 ## Step 4 — Turn gestures into mouse actions (`engine.py`)
 - **Debounce:** a gesture must be seen in 2 frames in a row before it does anything (filters camera glitches).
 - **Move:** the index fingertip position inside the *control area* (the blue box) is mapped to the whole screen with
-  `numpy.interp`, then **smoothed**: each frame the cursor moves only 1/5 of the way to the target, which removes jitter.
+  `numpy.interp`, then smoothed with a **One Euro filter**: strong smoothing when the hand is still (no jitter), light
+  smoothing when it moves fast (no lag). The *Smoothness* slider sets how strong the still-hand smoothing is.
 - **Left click vs. drag:** when a thumb-index pinch starts we note the time.
   - released within 0.45 s → **left click**
   - still held after 0.45 s → **mouse button down** (drag starts) and the cursor follows the pinch; releasing the
@@ -61,11 +62,13 @@ without a camera or a real mouse.
 PyAutoGUI performs the actions: `moveTo`, `click`, `rightClick`, `doubleClick`, `mouseDown`, `mouseUp`, `scroll`.
 Its **fail-safe** is kept on: pushing the cursor into a screen corner stops the program immediately.
 
-## Step 6 — The window (`app.py`)
-A Tkinter window shows the video with the hand skeleton and control area, the detected gesture, the cursor status,
-the last action and the FPS, plus **Start / Stop**, a *preview only* switch and a smoothness slider.
-Hand detection runs on the window's own timer (every few milliseconds) because MediaPipe can freeze when it is
-called from a background thread while a Tk window is open.
+## Step 6 — Two processes: the engine and the window (`worker.py`, `app.py`)
+Camera, hand tracking, gestures and the mouse run in a **separate process** (`worker.py`); the Tkinter window
+(`app.py`) only shows the video and status. The window starts the worker when you press **Start** and talks to it
+through a queue (video frames, gesture, status) and shared values (smoothness, preview switch).
+Why: the hand model needs ~30 ms per frame. When it shared one thread with the window, the window froze for that
+time on every frame and everything felt jerky; MediaPipe can also deadlock inside a Tk worker *thread*. In its own
+process the cursor updates at the full tracking rate (~25 FPS) and the window stays smooth.
 
 ## Problems found while building it, and the fixes
 | Problem | Fix |
@@ -73,6 +76,9 @@ called from a background thread while a Tk window is open.
 | Only ~10 FPS from the webcam | Use Windows Media Foundation (`CAP_MSMF`) instead of DirectShow: 30 FPS |
 | Webcam took ~20 s to open when the window was running | Set `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0` before importing OpenCV: ~1 s |
 | App froze after pressing Start | MediaPipe deadlocked in a worker thread next to Tk; detection moved to the GUI timer |
+| Window froze ~30 ms on every frame (jerky video and cursor) | Tracking moved into its own process; window only displays |
+| Hand lost in a dark room | Automatic low-light brightening (gamma + CLAHE) before detection |
+| Pointing with the index finger sometimes looked like a right-click pinch | A pinch only counts if that finger reaches out (not curled into the palm) |
 | Drag never started if the pinch began at time 0 | `0` was treated as "no time"; fixed with an explicit `is None` check (covered by a test) |
 
 ## Tuning (`config.py`)

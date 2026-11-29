@@ -15,6 +15,35 @@ from .gestures import INDEX_TIP, MIDDLE_TIP, THUMB_TIP, Gesture, classify
 # Action tuples: ("move", x, y) ("click",) ("right_click",) ("double_click",) ("down",) ("up",) ("scroll", n)
 
 
+class OneEuro:
+    """One Euro filter (Casiez et al., 2012): strong smoothing when the hand is still (no jitter), little
+    smoothing when it moves fast (no lag). `min_cutoff` controls jitter, `beta` controls lag."""
+
+    def __init__(self, min_cutoff: float = 1.0, beta: float = 0.01, d_cutoff: float = 1.0):
+        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
+        self.x = self.dx = self.t = None
+
+    @staticmethod
+    def _alpha(cutoff: float, dt: float) -> float:
+        tau = 1.0 / (2 * np.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def reset(self):
+        self.x = self.dx = self.t = None
+
+    def __call__(self, x: float, t: float) -> float:
+        if self.x is None:
+            self.x, self.dx, self.t = x, 0.0, t
+            return x
+        dt = max(t - self.t, 1e-3)
+        dx = (x - self.x) / dt
+        self.dx = self.dx + self._alpha(self.d_cutoff, dt) * (dx - self.dx)
+        cutoff = self.min_cutoff + self.beta * abs(self.dx)
+        self.x = self.x + self._alpha(cutoff, dt) * (x - self.x)
+        self.t = t
+        return self.x
+
+
 @dataclass
 class EngineState:
     gesture: Gesture = Gesture.NONE
@@ -38,6 +67,8 @@ class GestureEngine:
         self._last_scroll = -1e9
         self._smooth = None
         self._last_seen = None
+        self._fx, self._fy = OneEuro(), OneEuro()
+        self._t = 0.0
 
     # ---------------------------------------------------------------- helpers
     def to_screen(self, x: float, y: float) -> tuple[float, float]:
@@ -48,11 +79,12 @@ class GestureEngine:
 
     def _move(self, x: float, y: float, actions: list):
         tx, ty = self.to_screen(x, y)
+        # Smoothness slider 1..10 -> One Euro min_cutoff 5.0..0.5 Hz (higher = steadier when the hand is still)
+        mc = 5.0 / max(1.0, self.cfg.smoothing)
+        self._fx.min_cutoff = self._fy.min_cutoff = mc
         if self._smooth is None:
-            self._smooth = (tx, ty)
-        k = max(1.0, self.cfg.smoothing)
-        sx = self._smooth[0] + (tx - self._smooth[0]) / k
-        sy = self._smooth[1] + (ty - self._smooth[1]) / k
+            self._fx.reset(); self._fy.reset()
+        sx, sy = self._fx(tx, self._t), self._fy(ty, self._t)
         self._smooth = (sx, sy)
         p = (int(round(sx)), int(round(sy)))
         if p != self.state.cursor:
@@ -67,6 +99,7 @@ class GestureEngine:
     def update(self, lm, t: float) -> list[tuple]:
         """lm: 21 (x, y) landmarks of one hand in a MIRRORED image (or None); t: time in seconds."""
         actions: list[tuple] = []
+        self._t = t
         # Short dropouts (motion blur, dim light) should not break a drag or a scroll: keep the current gesture
         # for up to `lost_grace_s` before treating the hand as gone.
         if lm is None:

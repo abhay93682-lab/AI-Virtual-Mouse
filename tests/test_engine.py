@@ -89,6 +89,19 @@ def test_move_maps_control_box_to_screen():
     assert a2[-1][1] > x                                   # hand moves right -> cursor moves right
 
 
+def test_one_euro_filter_steady_and_responsive():
+    import numpy as np
+    from gesture_mouse.engine import OneEuro
+    rng = np.random.default_rng(0)
+    f = OneEuro(min_cutoff=1.0, beta=0.01)
+    noisy = [500 + rng.normal(0, 4) for _ in range(60)]          # hand held still, 4 px camera jitter
+    out = [f(v, i / 20) for i, v in enumerate(noisy)]
+    assert np.std(out[20:]) < np.std(noisy[20:]) / 2            # jitter at least halved
+    f2 = OneEuro(min_cutoff=1.0, beta=0.01)
+    out2 = [f2(0 + 60 * i, i / 20) for i in range(20)]          # fast sweep: 1200 px/s
+    assert 60 * 19 - out2[-1] < 120                             # lags < 0.1 s behind the hand
+
+
 def test_quick_pinch_is_left_click():
     e = GestureEngine(1366, 768, CFG)
     a, _ = run(e, [hand(up=("index",))] * 2 + [hand(up=(), pinch="index")] * 3 + [hand(up=("index",))] * 2)

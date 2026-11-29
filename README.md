@@ -74,9 +74,10 @@ gesture_mouse/
   config.py     all tunable numbers (control area, smoothing, pinch thresholds, timings)
   gestures.py   recognizes gestures from the 21 hand landmarks
   engine.py     turns gestures into mouse actions (click / drag / scroll logic, smoothing)
-  tracker.py    webcam + MediaPipe hand tracking
+  tracker.py    webcam + MediaPipe hand tracking, low-light brightening
   mouse.py      performs actions on the real mouse with PyAutoGUI
-  app.py        the desktop window (Tkinter)
+  worker.py     background process: camera -> tracking -> gestures -> mouse
+  app.py        the desktop window (Tkinter), shows the video and status
 tests/          gesture tests with synthetic hands (run in GitHub Actions)
 tools/          setup self-check
 docs/           step-by-step explanation
@@ -84,6 +85,7 @@ docs/           step-by-step explanation
 
 ## Tests
 
-`python -m pytest -q` — 10 tests feed synthetic hand poses into the engine and check every gesture: move, left click,
-drag & drop, right click, double click, scroll up/down, pause, hand-lost safety and glitch filtering.
+`python -m pytest -q` — 14 tests feed synthetic hand poses into the engine and check every gesture: move, left click,
+drag & drop, right click, double click, scroll up/down, pause, hand-lost safety, glitch filtering, curled-finger
+false pinches and the One Euro cursor filter.
 GitHub Actions runs them on every push.
