@@ -15,6 +15,7 @@ from .config import Settings
 from .engine import GestureEngine
 from .gestures import HAND_CONNECTIONS, Gesture
 
+VIDEO_W, VIDEO_H = 640, 480
 BG, PANEL, INK, MUTED, ACCENT, GOOD, WARN, BAD = ("#0f172a", "#111c33", "#e5edf9", "#93a4c3", "#38bdf8",
                                                    "#22c55e", "#f59e0b", "#ef4444")
 GUIDE = [
@@ -132,9 +133,14 @@ class App(tk.Tk):
         body.pack(fill="both", expand=True, padx=20, pady=(0, 16))
         left = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground="#1e2b47")
         left.pack(side="left", fill="both", expand=True)
-        self.video = tk.Label(left, bg="#000", text="Camera is off — press Start", fg=MUTED,
-                              font=("Segoe UI", 13), width=80, height=24)
-        self.video.pack(padx=12, pady=12, fill="both", expand=True)
+        # Fixed-size canvas: the video area never changes size, so the window is not re-laid-out every frame
+        # (a resizing Label caused ghosting / duplicated panels on Windows).
+        self.video = tk.Canvas(left, width=VIDEO_W, height=VIDEO_H, bg="#000", highlightthickness=0)
+        self.video.pack(padx=12, pady=12, anchor="center", expand=True)
+        self._img_item = self.video.create_image(0, 0, anchor="nw")
+        self._msg_item = self.video.create_text(VIDEO_W // 2, VIDEO_H // 2, text="Camera is off — press Start",
+                                                fill=MUTED, font=("Segoe UI", 13))
+        self.video.image = None
 
         right = tk.Frame(body, bg=PANEL, width=360, highlightthickness=1, highlightbackground="#1e2b47")
         right.pack(side="left", fill="y", padx=(14, 0))
@@ -185,6 +191,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ actions
     def start(self):
+        print(f"[startup {time.strftime('%H:%M:%S')}] Start pressed", flush=True)
         if self.pipeline is not None or self._starting:     # ignore double clicks while starting
             return
         self._starting = True
@@ -194,6 +201,7 @@ class App(tk.Tk):
         self.after(50, self._open)            # let the window repaint "Starting…" first
 
     def _progress(self, msg: str):
+        print(f"[startup {time.strftime('%H:%M:%S')}] {msg}", flush=True)   # visible in the console for debugging
         self.lbl_status.config(text=msg)
         self.update_idletasks()               # show each step even while the next one is loading
 
@@ -202,9 +210,11 @@ class App(tk.Tk):
             self.pipeline = Pipeline(self.settings, progress=self._progress)
         except Exception as e:
             self._starting = False
+            print(f"[startup {time.strftime('%H:%M:%S')}] FAILED: {type(e).__name__}: {e}", flush=True)
             self._fail(e)
             return
         self._starting = False
+        print(f"[startup {time.strftime('%H:%M:%S')}] running", flush=True)
         self.lbl_run.config(text="● Running", fg=GOOD)
         self.lbl_status.config(text="Show your hand to the camera")
 
@@ -227,7 +237,8 @@ class App(tk.Tk):
         self.lbl_cursor.config(text="Off")
         self.btn_start.config(state="normal")
         self.btn_stop.config(state="disabled")
-        self.video.config(image="", text="Camera is off — press Start")
+        self.video.itemconfig(self._img_item, image="")
+        self.video.itemconfig(self._msg_item, text="Camera is off — press Start")
         self.video.image = None
 
     def poll(self):
@@ -248,13 +259,16 @@ class App(tk.Tk):
         self.lbl_cursor.config(text=f"{ctrl}\nCursor: {cursor if cursor else '—'}{'   · DRAGGING' if dragging else ''}")
         self.lbl_last.config(text=f"Last action: {last or '—'}")
         self.lbl_fps.config(text=f"FPS: {fps:.0f}")
-        vw, vh = max(self.video.winfo_width(), 320), max(self.video.winfo_height(), 240)
-        h, wd = frame.shape[:2]
-        s = min(vw / wd, vh / h, 1.0)          # never upscale: drawing a bigger image costs FPS
-        img = frame if s >= 0.999 else cv2.resize(frame, (int(wd * s), int(h * s)), interpolation=cv2.INTER_AREA)
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        photo = ImageTk.PhotoImage(Image.fromarray(img))
-        self.video.config(image=photo, text="")
+        brightness = float(frame.mean())
+        if brightness < 70 and not has_hand:
+            self.lbl_status.config(text="The picture is very dark — turn on a light or face a window so your hand "
+                                        "can be detected.", fg=WARN)
+        else:
+            self.lbl_status.config(fg=MUTED)
+        img = frame if frame.shape[:2] == (VIDEO_H, VIDEO_W) else cv2.resize(frame, (VIDEO_W, VIDEO_H))
+        photo = ImageTk.PhotoImage(Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
+        self.video.itemconfig(self._img_item, image=photo)
+        self.video.itemconfig(self._msg_item, text="")
         self.video.image = photo
 
     def on_close(self):
