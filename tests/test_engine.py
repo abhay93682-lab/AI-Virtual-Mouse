@@ -102,6 +102,15 @@ def test_one_euro_filter_steady_and_responsive():
     assert 60 * 19 - out2[-1] < 120                             # lags < 0.1 s behind the hand
 
 
+def test_control_area_size():
+    s = Settings()
+    s.set_area(0.5)
+    small = s.box_right - s.box_left
+    s.set_area(0.9)
+    assert s.box_right - s.box_left > small and 0 <= s.box_left < s.box_right <= 1
+    assert 0 <= s.box_top < s.box_bottom <= 1
+
+
 def test_quick_pinch_is_left_click():
     e = GestureEngine(1366, 768, CFG)
     a, _ = run(e, [hand(up=("index",))] * 2 + [hand(up=(), pinch="index")] * 3 + [hand(up=("index",))] * 2)

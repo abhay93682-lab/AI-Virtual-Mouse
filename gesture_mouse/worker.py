@@ -44,9 +44,9 @@ def _send(q, item, block=False):
         pass
 
 
-def run(out_q, stop_event, smoothing, control_mouse, camera_index: int = 0):
-    """Process entry point. `smoothing` (float) and `control_mouse` (bool) are multiprocessing.Values the window
-    can change while it runs; `stop_event` ends the loop."""
+def run(out_q, stop_event, smoothing, control_mouse, area=None, camera_index: int = 0):
+    """Process entry point. `smoothing` (float), `control_mouse` (bool) and `area` (float, control-area size) are
+    multiprocessing.Values the window can change while it runs; `stop_event` ends the loop."""
     import gesture_mouse  # noqa: F401  (sets the OpenCV camera environment variable before cv2 opens a camera)
     from .mouse import PyAutoGUIMouse
     from .tracker import HandTracker, LatestFrameReader, enhance_low_light, open_camera
@@ -85,6 +85,8 @@ def run(out_q, stop_event, smoothing, control_mouse, camera_index: int = 0):
             frame, raw_brightness = enhance_low_light(frame)         # auto-brighten dark rooms
             lm = tracker.detect(frame)
             settings.smoothing = smoothing.value
+            if area is not None:
+                settings.set_area(area.value)
             actions = engine.update(lm, time.time())
             if control_mouse.value:
                 mouse.run(actions)

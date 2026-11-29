@@ -6,10 +6,19 @@ from dataclasses import dataclass
 class Settings:
     # Part of the camera image that maps to the whole screen (normalized 0..1). A smaller box means less
     # hand movement is needed to reach the screen edges.
-    box_left: float = 0.20
-    box_right: float = 0.80
-    box_top: float = 0.15
-    box_bottom: float = 0.70
+    box_left: float = 0.10
+    box_right: float = 0.90
+    box_top: float = 0.05
+    box_bottom: float = 0.85
+
+    def set_area(self, size: float):
+        """Control-area size as a fraction of the camera image width (0.5 = small, 0.95 = almost the whole image).
+        The box sits slightly above centre because the lower part of the image is often the desk or the body."""
+        size = min(max(size, 0.4), 0.95)
+        margin = (1 - size) / 2
+        self.box_left, self.box_right = margin, 1 - margin
+        self.box_top = max(0.02, margin - 0.05)
+        self.box_bottom = min(0.95, 1 - margin - 0.05)
 
     smoothing: float = 5.0          # 1 = raw (jittery), higher = smoother but slower cursor
     pinch_on: float = 0.28          # thumb-finger distance / hand size below which a pinch starts

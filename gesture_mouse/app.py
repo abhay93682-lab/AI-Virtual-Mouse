@@ -42,10 +42,15 @@ class App(tk.Tk):
         self.title("AI Virtual Mouse — Hand Gesture Control")
         self.configure(bg=BG)
         self.minsize(1080, 620)
+        try:
+            self.state("zoomed")              # open maximized so the whole side panel is visible (Windows)
+        except tk.TclError:
+            pass
         defaults = Settings()
         self.ctx = mp.get_context("spawn")
         self.smoothing = self.ctx.Value("d", defaults.smoothing)       # shared with the worker process
         self.mouse_on = self.ctx.Value("b", True)
+        self.area = self.ctx.Value("d", 0.80)                          # control-area size (fraction of image)
         self.control_mouse = tk.BooleanVar(value=True)
         self.control_mouse.trace_add("write", lambda *_: setattr(self.mouse_on, "value", self.control_mouse.get()))
         self.proc = None
@@ -88,43 +93,56 @@ class App(tk.Tk):
             w.pack(fill="x", padx=18, pady=pady)
             return w
 
-        label("STATUS", 9, bold=True, pady=(16, 0))
-        self.lbl_run = label("● Stopped", 15, BAD, True, (2, 0))
-        label("DETECTED GESTURE", 9, bold=True)
-        self.lbl_gesture = label("—", 18, INK, True, (2, 0))
+        label("STATUS", 9, bold=True, pady=(10, 0))
+        self.lbl_run = label("● Stopped", 13, BAD, True, (0, 0))
+        label("DETECTED GESTURE", 9, bold=True, pady=(6, 0))
+        self.lbl_gesture = label("—", 15, INK, True, (0, 0))
         self.lbl_status = label("Press Start to turn on the camera", 10, MUTED, False, (2, 0))
-        label("CURSOR CONTROL", 9, bold=True)
+        label("CURSOR CONTROL", 9, bold=True, pady=(6, 0))
         self.lbl_cursor = label("Off", 11, INK, False, (2, 0))
         self.lbl_last = label("Last action: —", 10, MUTED, False, (2, 0))
         self.lbl_fps = label("FPS: —", 10, MUTED, False, (2, 0))
 
         btns = tk.Frame(right, bg=PANEL)
-        btns.pack(fill="x", padx=18, pady=(14, 4))
+        btns.pack(fill="x", padx=18, pady=(8, 2))
         self.btn_start = tk.Button(btns, text="▶  Start", command=self.start, bg=GOOD, fg="#04130a",
-                                   activebackground="#16a34a", font=("Segoe UI", 11, "bold"), relief="flat", height=2)
+                                   activebackground="#16a34a", font=("Segoe UI", 11, "bold"), relief="flat", height=1)
         self.btn_start.pack(side="left", fill="x", expand=True)
         self.btn_stop = tk.Button(btns, text="■  Stop", command=self.stop, bg="#334155", fg=INK, state="disabled",
-                                  activebackground="#475569", font=("Segoe UI", 11, "bold"), relief="flat", height=2)
+                                  activebackground="#475569", font=("Segoe UI", 11, "bold"), relief="flat", height=1)
         self.btn_stop.pack(side="left", fill="x", expand=True, padx=(8, 0))
 
         tk.Checkbutton(right, text="Control the real mouse (untick = preview only)", variable=self.control_mouse,
                        bg=PANEL, fg=INK, selectcolor=BG, activebackground=PANEL, activeforeground=INK,
-                       font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=14, pady=(6, 0))
-        tk.Label(right, text="Smoothness (higher = steadier, slower)", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=18, pady=(8, 0))
-        self.smooth = tk.Scale(right, from_=1, to=10, orient="horizontal", bg=PANEL, fg=INK, troughcolor=BG,
-                               highlightthickness=0,
-                               command=lambda v: setattr(self.smoothing, "value", float(v)))
-        self.smooth.set(defaults.smoothing)
-        self.smooth.pack(fill="x", padx=18)
+                       font=("Segoe UI", 9), anchor="w").pack(fill="x", padx=14, pady=(2, 0))
+        # Both sliders side by side so the panel fits a 768 px high screen.
+        sliders = tk.Frame(right, bg=PANEL)
+        sliders.pack(fill="x", padx=18, pady=(4, 0))
+        for col, (text, lo, hi, step, init, cb) in enumerate((
+                ("Smoothness (steadier)", 1, 10, 1, defaults.smoothing,
+                 lambda v: setattr(self.smoothing, "value", float(v))),
+                ("Control area size %", 50, 95, 5, 80,
+                 lambda v: setattr(self.area, "value", float(v) / 100)))):
+            box = tk.Frame(sliders, bg=PANEL)
+            box.grid(row=0, column=col, sticky="ew", padx=(0, 8) if col == 0 else 0)
+            sliders.columnconfigure(col, weight=1)
+            tk.Label(box, text=text, bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(fill="x")
+            sc = tk.Scale(box, from_=lo, to=hi, resolution=step, orient="horizontal", bg=PANEL, fg=INK,
+                          troughcolor=BG, highlightthickness=0, width=10, command=cb)
+            sc.set(init)
+            sc.pack(fill="x")
+            if col == 0:
+                self.smooth = sc
+            else:
+                self.area_scale = sc
 
-        label("GESTURE GUIDE", 9, bold=True, pady=(10, 2))
+        label("GESTURE GUIDE", 9, bold=True, pady=(6, 0))
         for g, a in GUIDE:
             row = tk.Frame(right, bg=PANEL)
-            row.pack(fill="x", padx=18, pady=1)
+            row.pack(fill="x", padx=18, pady=0)
             tk.Label(row, text=g, bg=PANEL, fg=INK, font=("Segoe UI", 9), anchor="w", width=24).pack(side="left")
             tk.Label(row, text=a, bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(side="left")
-        label("Esc = Stop · Emergency stop: push the cursor into any screen corner", 8, MUTED, False, (10, 10))
+        label("Esc = Stop · Emergency stop: push the cursor into a screen corner", 8, MUTED, False, (4, 6))
 
     # ------------------------------------------------------------------ actions
     def start(self):
@@ -136,7 +154,7 @@ class App(tk.Tk):
         self.stop_event = self.ctx.Event()
         self.mouse_on.value = self.control_mouse.get()
         self.proc = self.ctx.Process(target=worker.run, daemon=True,
-                                     args=(self.out_q, self.stop_event, self.smoothing, self.mouse_on))
+                                     args=(self.out_q, self.stop_event, self.smoothing, self.mouse_on, self.area))
         self.proc.start()
         self.lbl_run.config(text="● Starting…", fg=WARN)
         self.lbl_status.config(text="Starting the tracking engine…", fg=MUTED)
