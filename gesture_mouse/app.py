@@ -38,17 +38,24 @@ class Pipeline:
     One detection takes ~30 ms, so the window stays responsive.
     """
 
-    def __init__(self, settings: Settings, camera_index: int = 0):
+    def __init__(self, settings: Settings, camera_index: int = 0, progress=lambda msg: None):
         from .mouse import PyAutoGUIMouse
         from .tracker import HandTracker, LatestFrameReader, open_camera
-        self.mouse = PyAutoGUIMouse()
-        self.engine = GestureEngine(*self.mouse.screen_size(), settings)
-        self.tracker = HandTracker()
+        progress("Opening the webcam…")
         raw = open_camera(camera_index)
         if not raw.isOpened():
-            self.tracker.close()
-            raise RuntimeError("Could not open the webcam. Close other apps using the camera and try again.")
+            raise RuntimeError("Could not open the webcam. Close other apps that use the camera "
+                               "(Zoom, Teams, browser tabs, the Camera app) and press Start again.")
         self.cap = LatestFrameReader(raw)
+        try:
+            progress("Loading the hand-tracking model…")
+            self.tracker = HandTracker()
+            progress("Connecting to the mouse…")
+            self.mouse = PyAutoGUIMouse()
+            self.engine = GestureEngine(*self.mouse.screen_size(), settings)
+        except Exception:
+            self.cap.release()
+            raise
         self.count, self.frames, self.t_fps, self.fps = 0, 0, time.time(), 0.0
 
     def step(self, control_mouse: bool):
@@ -104,6 +111,7 @@ class App(tk.Tk):
         self.settings = Settings()
         self.control_mouse = tk.BooleanVar(value=True)
         self.pipeline: Pipeline | None = None
+        self._starting = False
         self._build()
         self.bind("<Escape>", lambda e: self.stop())
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -177,21 +185,28 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ actions
     def start(self):
-        if self.pipeline is not None:
+        if self.pipeline is not None or self._starting:     # ignore double clicks while starting
             return
+        self._starting = True
         self.lbl_run.config(text="● Starting…", fg=WARN)
-        self.lbl_status.config(text="Opening the camera and loading the hand model…")
         self.btn_start.config(state="disabled")
         self.btn_stop.config(state="normal")
         self.after(50, self._open)            # let the window repaint "Starting…" first
 
+    def _progress(self, msg: str):
+        self.lbl_status.config(text=msg)
+        self.update_idletasks()               # show each step even while the next one is loading
+
     def _open(self):
         try:
-            self.pipeline = Pipeline(self.settings)
+            self.pipeline = Pipeline(self.settings, progress=self._progress)
         except Exception as e:
+            self._starting = False
             self._fail(e)
             return
+        self._starting = False
         self.lbl_run.config(text="● Running", fg=GOOD)
+        self.lbl_status.config(text="Show your hand to the camera")
 
     def _fail(self, err: Exception):
         self.stop()

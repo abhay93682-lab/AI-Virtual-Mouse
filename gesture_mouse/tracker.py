@@ -97,16 +97,40 @@ class LatestFrameReader:
         self.cap.release()
 
 
-def open_camera(index: int = 0, width: int = 640, height: int = 480) -> cv2.VideoCapture:
-    """On Windows, Media Foundation (MSMF) delivers ~30 FPS where DirectShow often gives only ~10 FPS."""
+def _open_with_timeout(index: int, api: int, timeout: float):
+    """cv2.VideoCapture can hang inside the Windows camera driver; give each attempt a time limit."""
+    import threading
+    box = {}
+
+    def target():
+        box["cap"] = cv2.VideoCapture(index, api)
+
+    th = threading.Thread(target=target, daemon=True)
+    th.start()
+    th.join(timeout)
+    if th.is_alive():
+        return None            # still stuck in the driver: give up on this backend
+    cap = box.get("cap")
+    if cap is not None and cap.isOpened():
+        ok, _ = cap.read()
+        if ok:
+            return cap
+        cap.release()
+    return None
+
+
+def open_camera(index: int = 0, width: int = 640, height: int = 480, timeout: float = 8.0) -> cv2.VideoCapture:
+    """On Windows, Media Foundation (MSMF) delivers ~30 FPS where DirectShow often gives only ~10 FPS.
+    Each backend gets `timeout` seconds; if one hangs or fails, the next one is tried."""
     cap = None
     for api in (getattr(cv2, "CAP_MSMF", None), getattr(cv2, "CAP_DSHOW", None), cv2.CAP_ANY):
         if api is None:
             continue
-        cap = cv2.VideoCapture(index, api)
-        if cap.isOpened():
+        cap = _open_with_timeout(index, api, timeout)
+        if cap is not None:
             break
-        cap.release()
+    if cap is None:
+        return cv2.VideoCapture()      # not opened: the caller shows a clear error
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     return cap
