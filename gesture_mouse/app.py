@@ -83,7 +83,16 @@ class Pipeline:
             self.fps, self.frames, self.t_fps = self.frames / (time.time() - self.t_fps), 0, time.time()
         if time.time() - getattr(self, "_diag_t", 0) >= 2:      # console diagnostics every 2 s
             st = self.engine.state
-            print(f"[diag {time.strftime('%H:%M:%S')}] fps={self.fps:.0f} hand={self._diag_hand}/{self._diag_n} "
+            detail = ""
+            if lm is not None:
+                from .gestures import INDEX_PIP, INDEX_TIP, MIDDLE_PIP, MIDDLE_TIP, PINKY_PIP, PINKY_TIP, RING_PIP, \
+                    RING_TIP, WRIST, dist, pinch_ratios
+                ext = [dist(lm[t], lm[WRIST]) / max(dist(lm[p], lm[WRIST]), 1e-6) for t, p in
+                       ((INDEX_TIP, INDEX_PIP), (MIDDLE_TIP, MIDDLE_PIP), (RING_TIP, RING_PIP), (PINKY_TIP, PINKY_PIP))]
+                pr = pinch_ratios(lm)
+                detail = (" ext(i,m,r,p)=" + ",".join(f"{e:.2f}" for e in ext) +
+                          " pinch(i,m,r)=" + ",".join(f"{pr[k]:.2f}" for k in ("index", "middle", "ring")))
+            print(f"[diag {time.strftime('%H:%M:%S')}]{detail} fps={self.fps:.0f} hand={self._diag_hand}/{self._diag_n} "
                   f"brightness={self.raw_brightness:.0f}->{frame.mean():.0f} gesture={st.gesture.name} last={st.last_action or '-'} "
                   f"mouse={'ON' if control_mouse else 'preview'} actions={len(actions)}", flush=True)
             self._diag_t, self._diag_hand, self._diag_n = time.time(), 0, 0
@@ -123,6 +132,7 @@ class App(tk.Tk):
         self.control_mouse = tk.BooleanVar(value=True)
         self.pipeline: Pipeline | None = None
         self._starting = False
+        self._last_draw = 0.0
         self._build()
         self.bind("<Escape>", lambda e: self.stop())
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -262,6 +272,12 @@ class App(tk.Tk):
             return
         if payload is None:
             return
+        # Hand tracking and the mouse run on every frame; the window itself is redrawn at most ~15 times a
+        # second, which keeps the cursor responsive on slower laptops.
+        now = time.time()
+        if now - self._last_draw < 1 / 15:
+            return
+        self._last_draw = now
         frame, gesture, status, last, cursor, dragging, fps, has_hand = payload
         self.lbl_gesture.config(text=gesture.value, fg=GESTURE_COLOR.get(gesture, INK if has_hand else MUTED))
         self.lbl_status.config(text=status)

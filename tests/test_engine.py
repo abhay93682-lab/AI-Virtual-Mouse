@@ -61,6 +61,17 @@ def test_classify_all_gestures():
     assert c(hand(up=("index", "middle"), pinch="ring")) == Gesture.PINCH_RING
 
 
+def test_curled_finger_near_thumb_is_not_a_pinch():
+    """Pointing pose measured on a real hand: middle tip curled next to the thumb (distance 0.34 x hand size).
+    It must stay MOVE, not become a right click, even with a looser pinch threshold."""
+    cx, cy, s = 0.5, 0.5, 0.12
+    lm = hand(cx, cy, up=("index",), s=s)
+    lm[4] = (cx - 0.10 * s, cy + 0.30 * s)        # thumb tip resting over the palm
+    lm[12] = (cx - 0.06 * s, cy + 0.30 * s)       # curled middle tip right next to it (extension ~0.5)
+    lm[16] = (cx + 0.15 * s, cy + 0.32 * s)       # curled ring tip, also close
+    assert classify(lm, CFG.pinch_on, CFG.pinch_off) == Gesture.MOVE
+
+
 def test_size_invariant():
     """Same pose near or far from the camera gives the same gesture."""
     for s in (0.06, 0.12, 0.25):

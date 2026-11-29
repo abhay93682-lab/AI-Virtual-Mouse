@@ -41,10 +41,22 @@ def hand_size(lm) -> float:
     return max(dist(lm[WRIST], lm[MIDDLE_MCP]), 1e-6)
 
 
+def extension(lm, tip: int, pip: int) -> float:
+    """Tip-to-wrist distance divided by middle-joint-to-wrist distance: ~1.3+ straight, ~0.6 curled into a fist."""
+    return dist(lm[tip], lm[WRIST]) / max(dist(lm[pip], lm[WRIST]), 1e-6)
+
+
 def finger_up(lm, tip: int, pip: int) -> bool:
     """A finger is extended when its tip is clearly further from the wrist than its middle joint.
     Using distances (not just 'tip above joint') keeps this working when the hand is tilted."""
-    return dist(lm[tip], lm[WRIST]) > dist(lm[pip], lm[WRIST]) * 1.15
+    return extension(lm, tip, pip) > 1.15
+
+
+# A pinch only counts if the pinched finger reaches out to the thumb. When fingers are curled into the palm
+# (e.g. pointing with only the index finger), the thumb rests next to the curled middle/ring fingers; measured
+# on a real hand that looked like a pinch (distance 0.34) and could fire false right clicks.
+PINCH_MIN_EXTENSION = 0.72
+_PINCH_JOINTS = {"index": (INDEX_TIP, INDEX_PIP), "middle": (MIDDLE_TIP, MIDDLE_PIP), "ring": (RING_TIP, RING_PIP)}
 
 
 def fingers_up(lm) -> dict[str, bool]:
@@ -72,7 +84,8 @@ def classify(lm, pinch_on: float, pinch_off: float, previous: Gesture = Gesture.
     held = {Gesture.PINCH_INDEX: "index", Gesture.PINCH_MIDDLE: "middle", Gesture.PINCH_RING: "ring"}
     if previous in held and r[held[previous]] < pinch_off:
         return previous
-    finger, ratio = min(r.items(), key=lambda kv: kv[1])
+    reaching = {f: v for f, v in r.items() if extension(lm, *_PINCH_JOINTS[f]) >= PINCH_MIN_EXTENSION}
+    finger, ratio = min(reaching.items(), key=lambda kv: kv[1]) if reaching else ("index", 9.9)
     if ratio < pinch_on:
         return {"index": Gesture.PINCH_INDEX, "middle": Gesture.PINCH_MIDDLE, "ring": Gesture.PINCH_RING}[finger]
 
