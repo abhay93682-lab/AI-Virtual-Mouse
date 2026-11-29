@@ -68,8 +68,13 @@ def run(out_q, stop_event, smoothing, control_mouse, camera_index: int = 0):
         _send(out_q, ("running",), True)
         print(f"[startup {time.strftime('%H:%M:%S')}] running", flush=True)
 
+        import multiprocessing as mp
+        parent = mp.parent_process()
         count, frames, t_fps, fps, last_send, t_diag, n_hand, n = 0, 0, time.time(), 0.0, 0.0, time.time(), 0, 0
         while not stop_event.is_set():
+            # If the window process is gone (crashed or killed), stop too, so the camera is never left locked.
+            if parent is not None and not parent.is_alive():
+                break
             ok, frame, new = cap.read(count, timeout=1.0)
             if new == count:
                 if not cap.ok:
