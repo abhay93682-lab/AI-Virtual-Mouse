@@ -145,6 +145,32 @@ def test_scroll_up_and_down():
     assert s2 and all(v < 0 for v in s2)
 
 
+def test_scroll_sends_whole_wheel_notches():
+    """Word and PDF readers only react to whole wheel notches, so the engine must emit integers 1..max."""
+    e = GestureEngine(1366, 768, CFG)
+    frames = [hand(cy=0.5 - 0.03 * i, up=("index", "middle")) for i in range(12)]
+    a, _ = run(e, frames)
+    s = [x[1] for x in a if x[0] == "scroll"]
+    assert s and all(isinstance(v, int) and 1 <= v <= CFG.scroll_max_notches for v in s)
+
+
+def test_v_sign_with_half_open_ring_finger_scrolls():
+    lm = hand(up=("index", "middle", "ring"))          # ring left half open, pinky down
+    assert classify(lm, CFG.pinch_on, CFG.pinch_off) == Gesture.SCROLL
+
+
+def test_windows_scroll_uses_wheel_delta(monkeypatch):
+    import types
+    sent = []
+    fake = types.SimpleNamespace(PAUSE=0, FAILSAFE=True, scroll=lambda n, _pause=False: sent.append(n))
+    monkeypatch.setitem(sys.modules, "pyautogui", fake)
+    monkeypatch.setattr(sys, "platform", "win32")
+    from gesture_mouse.mouse import PyAutoGUIMouse
+    m = PyAutoGUIMouse()
+    m.run([("scroll", 2), ("scroll", -1)])
+    assert sent == [240, -120]                          # 120 = one notch (WHEEL_DELTA)
+
+
 def test_pause_and_hand_lost_release_drag():
     e = GestureEngine(1366, 768, CFG)
     a, _ = run(e, [hand(up=())] * 3 + [hand(up=("index", "middle", "ring", "pinky"))] * 3)

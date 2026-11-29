@@ -92,7 +92,8 @@ def classify(lm, pinch_on: float, pinch_off: float, previous: Gesture = Gesture.
     up = fingers_up(lm)
     if up["index"] and not up["middle"] and not up["ring"] and not up["pinky"]:
         return Gesture.MOVE
-    if up["index"] and up["middle"] and not up["ring"] and not up["pinky"]:
+    # Two fingers (V sign). The ring finger often stays half open in a real V sign, so only the pinky must be down.
+    if up["index"] and up["middle"] and not up["pinky"]:
         return Gesture.SCROLL
     if not any(up.values()):
         return Gesture.FIST

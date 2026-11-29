@@ -19,5 +19,6 @@ class Settings:
     stable_frames: int = 2          # a gesture must be seen this many frames in a row before it acts
     lost_grace_s: float = 0.25      # if the hand vanishes for less than this, keep the current gesture
     scroll_deadzone: float = 0.04   # vertical movement (fraction of image) ignored in scroll mode
-    scroll_gain: float = 1200.0     # scroll speed
-    scroll_interval_s: float = 0.05
+    scroll_gain: float = 30.0       # extra wheel notches per unit of hand movement beyond the dead zone
+    scroll_max_notches: int = 5     # fastest scroll: notches per step
+    scroll_interval_s: float = 0.12 # one scroll step at most this often

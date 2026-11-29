@@ -165,7 +165,10 @@ class GestureEngine:
             dy = self._scroll_anchor - y          # hand moved up -> positive -> scroll up
             self.state.status = "Scroll mode: move hand up / down"
             if abs(dy) > self.cfg.scroll_deadzone and t - self._last_scroll >= self.cfg.scroll_interval_s:
-                amount = int(np.sign(dy) * (abs(dy) - self.cfg.scroll_deadzone) * self.cfg.scroll_gain)
+                # whole wheel notches: 1 just past the dead zone, more the further the hand moves
+                notches = min(self.cfg.scroll_max_notches,
+                              1 + int((abs(dy) - self.cfg.scroll_deadzone) * self.cfg.scroll_gain))
+                amount = int(np.sign(dy)) * notches
                 if amount:
                     self._act(actions, ("scroll", amount), "Scroll up" if amount > 0 else "Scroll down")
                     self._last_scroll = t

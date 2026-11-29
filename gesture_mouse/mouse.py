@@ -9,6 +9,8 @@ class PyAutoGUIMouse:
         pyautogui.PAUSE = 0            # no built-in delay after each call
         pyautogui.FAILSAFE = True      # slam the cursor into a screen corner to abort (raises FailSafeException)
         self.down = False
+        import sys
+        self.wheel_delta = 120 if sys.platform.startswith("win") else 1
 
     def screen_size(self) -> tuple[int, int]:
         w, h = self.pg.size()
@@ -31,7 +33,10 @@ class PyAutoGUIMouse:
             elif kind == "up":
                 pg.mouseUp(_pause=False); self.down = False
             elif kind == "scroll":
-                pg.scroll(int(a[1]), _pause=False)
+                # The engine counts wheel notches. On Windows PyAutoGUI passes the number straight to the OS,
+                # where one notch is 120 (WHEEL_DELTA); Word and PDF readers ignore anything smaller.
+                notches = int(a[1])
+                pg.scroll(notches * self.wheel_delta, _pause=False)
 
     def release(self):
         """Never leave the left button stuck down (e.g. when the user presses Stop mid-drag)."""
