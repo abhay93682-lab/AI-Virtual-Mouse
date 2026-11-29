@@ -125,9 +125,24 @@ def test_pause_and_hand_lost_release_drag():
     e = GestureEngine(1366, 768, CFG)
     a, _ = run(e, [hand(up=())] * 3 + [hand(up=("index", "middle", "ring", "pinky"))] * 3)
     assert a == []                                         # fist / open palm do nothing
-    frames = [hand(up=(), pinch="index")] * 15 + [None]
+    frames = [hand(up=(), pinch="index")] * 15 + [None] * 8          # hand gone for 0.4 s
     a2, _ = run(e, frames)
     assert kinds(a2).count("down") == 1 and kinds(a2)[-1] == "up"   # button never left stuck
+
+
+def test_no_hand_at_start():
+    """The camera usually starts before a hand is visible: the first frames are None."""
+    e = GestureEngine(1366, 768, CFG)
+    a, _ = run(e, [None] * 5 + [hand(up=("index",))] * 2)
+    assert e.state.gesture == Gesture.MOVE and a[-1][0] == "move"
+
+
+def test_short_dropout_keeps_drag():
+    """One or two missed frames (blur, dim light) must not drop a drag."""
+    e = GestureEngine(1366, 768, CFG)
+    frames = [hand(up=(), pinch="index")] * 12 + [None, None] + [hand(up=(), pinch="index")] * 3
+    a, _ = run(e, frames)
+    assert kinds(a).count("down") == 1 and "up" not in kinds(a)
 
 
 def test_debounce_ignores_single_frame_glitch():

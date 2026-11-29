@@ -17,6 +17,7 @@ class Settings:
     drag_hold_s: float = 0.45       # holding a thumb-index pinch longer than this starts a drag
     click_cooldown_s: float = 0.6   # minimum time between two right/double clicks
     stable_frames: int = 2          # a gesture must be seen this many frames in a row before it acts
+    lost_grace_s: float = 0.25      # if the hand vanishes for less than this, keep the current gesture
     scroll_deadzone: float = 0.04   # vertical movement (fraction of image) ignored in scroll mode
     scroll_gain: float = 1200.0     # scroll speed
     scroll_interval_s: float = 0.05

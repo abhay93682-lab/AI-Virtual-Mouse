@@ -14,6 +14,7 @@ from PIL import Image, ImageTk
 from .config import Settings
 from .engine import GestureEngine
 from .gestures import HAND_CONNECTIONS, Gesture
+from .tracker import enhance_low_light
 
 VIDEO_W, VIDEO_H = 640, 480
 BG, PANEL, INK, MUTED, ACCENT, GOOD, WARN, BAD = ("#0f172a", "#111c33", "#e5edf9", "#93a4c3", "#38bdf8",
@@ -41,7 +42,7 @@ class Pipeline:
 
     def __init__(self, settings: Settings, camera_index: int = 0, progress=lambda msg: None):
         from .mouse import PyAutoGUIMouse
-        from .tracker import HandTracker, LatestFrameReader, open_camera
+        from .tracker import HandTracker, LatestFrameReader, open_camera  # noqa: F401
         progress("Opening the webcam…")
         raw = open_camera(camera_index)
         if not raw.isOpened():
@@ -68,6 +69,7 @@ class Pipeline:
             return None
         self.count = count
         frame = cv2.flip(frame, 1)                       # mirror: move right -> cursor right
+        frame, self.raw_brightness = enhance_low_light(frame)   # auto-brighten dark rooms
         lm = self.tracker.detect(frame)
         actions = self.engine.update(lm, time.time())
         if control_mouse:
@@ -75,8 +77,16 @@ class Pipeline:
         elif self.mouse.down:
             self.mouse.release()
         self.frames += 1
+        self._diag_hand = getattr(self, "_diag_hand", 0) + (lm is not None)
+        self._diag_n = getattr(self, "_diag_n", 0) + 1
         if time.time() - self.t_fps >= 1:
             self.fps, self.frames, self.t_fps = self.frames / (time.time() - self.t_fps), 0, time.time()
+        if time.time() - getattr(self, "_diag_t", 0) >= 2:      # console diagnostics every 2 s
+            st = self.engine.state
+            print(f"[diag {time.strftime('%H:%M:%S')}] fps={self.fps:.0f} hand={self._diag_hand}/{self._diag_n} "
+                  f"brightness={self.raw_brightness:.0f}->{frame.mean():.0f} gesture={st.gesture.name} last={st.last_action or '-'} "
+                  f"mouse={'ON' if control_mouse else 'preview'} actions={len(actions)}", flush=True)
+            self._diag_t, self._diag_hand, self._diag_n = time.time(), 0, 0
         draw_overlay(frame, lm, self.engine)
         st = self.engine.state
         return frame, st.gesture, st.status, st.last_action, st.cursor, st.dragging, self.fps, lm is not None

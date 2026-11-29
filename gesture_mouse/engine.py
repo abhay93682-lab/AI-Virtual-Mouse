@@ -37,6 +37,7 @@ class GestureEngine:
         self._scroll_anchor = None
         self._last_scroll = -1e9
         self._smooth = None
+        self._last_seen = None
 
     # ---------------------------------------------------------------- helpers
     def to_screen(self, x: float, y: float) -> tuple[float, float]:
@@ -66,6 +67,13 @@ class GestureEngine:
     def update(self, lm, t: float) -> list[tuple]:
         """lm: 21 (x, y) landmarks of one hand in a MIRRORED image (or None); t: time in seconds."""
         actions: list[tuple] = []
+        # Short dropouts (motion blur, dim light) should not break a drag or a scroll: keep the current gesture
+        # for up to `lost_grace_s` before treating the hand as gone.
+        if lm is None:
+            if self._last_seen is not None and t - self._last_seen < self.cfg.lost_grace_s:
+                return actions
+        else:
+            self._last_seen = t
         raw = classify(lm, self.cfg.pinch_on, self.cfg.pinch_off, self._raw_prev)
         self._raw_prev = raw
 

@@ -34,9 +34,9 @@ class HandTracker:
             base_options=mpt.BaseOptions(model_asset_path=str(ensure_model())),
             running_mode=vision.RunningMode.VIDEO,
             num_hands=max_hands,
-            min_hand_detection_confidence=0.6,
-            min_hand_presence_confidence=0.6,
-            min_tracking_confidence=0.5,
+            min_hand_detection_confidence=0.5,
+            min_hand_presence_confidence=0.5,
+            min_tracking_confidence=0.4,
         )
         self.landmarker = vision.HandLandmarker.create_from_options(opts)
         self._t0 = time.monotonic()
@@ -60,6 +60,24 @@ class HandTracker:
 
     def close(self):
         self.landmarker.close()
+
+
+_CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+
+def enhance_low_light(frame_bgr: np.ndarray, target: float = 115.0) -> tuple[np.ndarray, float]:
+    """Brighten dark webcam frames so the hand model can still see the hand.
+    Gamma correction lifts the average brightness towards `target`; CLAHE then restores local contrast.
+    Returns (frame, brightness_before). Bright frames are returned unchanged."""
+    mean = float(frame_bgr.mean())
+    if mean >= 85:
+        return frame_bgr, mean
+    gamma = float(np.clip(np.log(target / 255.0) / np.log(max(mean, 1.0) / 255.0), 0.25, 1.0))
+    lut = (np.power(np.arange(256) / 255.0, gamma) * 255).clip(0, 255).astype(np.uint8)
+    out = cv2.LUT(frame_bgr, lut)
+    lab = cv2.cvtColor(out, cv2.COLOR_BGR2LAB)
+    lab[..., 0] = _CLAHE.apply(lab[..., 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), mean
 
 
 class LatestFrameReader:
