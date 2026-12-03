@@ -39,6 +39,16 @@ this repository.
 
 **Check your setup** (no mouse movement, nothing saved): `.\.venv\Scripts\python tools\check_setup.py`
 
+## Web demo (Streamlit)
+
+`web/streamlit_app.py` runs the same hand tracking and gesture engine in the browser. A website is not
+allowed to move your real mouse, so the demo moves a **virtual cursor** on a small virtual screen inside
+the video (click, drag the pink block, scroll). For real mouse control, use the desktop app above.
+
+```
+streamlit run web/streamlit_app.py
+```
+
 ## Tips
 
 - Sit 40–80 cm from the webcam, in good light, with your palm facing the camera.

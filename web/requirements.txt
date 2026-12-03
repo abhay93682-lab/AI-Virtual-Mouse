@@ -1,0 +1,7 @@
+# Packages for the Streamlit Cloud web demo (the desktop app uses ../requirements.txt).
+streamlit
+streamlit-webrtc
+av
+mediapipe
+opencv-python-headless
+numpy
