@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import Settings
-from .gestures import INDEX_TIP, MIDDLE_TIP, THUMB_TIP, Gesture, classify
+from .gestures import INDEX_MCP, INDEX_TIP, MIDDLE_TIP, Gesture, classify
 
 # Action tuples: ("move", x, y) ("click",) ("right_click",) ("double_click",) ("down",) ("up",) ("scroll", n)
 
@@ -115,7 +115,9 @@ class GestureEngine:
             self._count += 1
         else:
             self._candidate, self._count = raw, 1
-        g = raw if (self._count >= self.cfg.stable_frames or raw == Gesture.NONE) else self.state.gesture
+        # Right and double click need one extra steady frame: a passing finger near the thumb must not click.
+        need = self.cfg.stable_frames + (1 if raw in (Gesture.PINCH_MIDDLE, Gesture.PINCH_RING) else 0)
+        g = raw if (self._count >= need or raw == Gesture.NONE) else self.state.gesture
         prev = self.state.gesture
 
         # leaving a pinch: finish a click or a drag
@@ -132,19 +134,20 @@ class GestureEngine:
         if g == Gesture.NONE:
             self.state.status = "No hand detected"
         elif g == Gesture.MOVE:
-            self._move(lm[INDEX_TIP][0], lm[INDEX_TIP][1], actions)
+            # The index KNUCKLE drives the cursor, not the fingertip: the tip trembles and moves towards the
+            # thumb when you pinch, which made the cursor shake and slip just before a click.
+            self._move(lm[INDEX_MCP][0], lm[INDEX_MCP][1], actions)
             self.state.status = "Moving cursor"
         elif g == Gesture.PINCH_INDEX:
             if prev != Gesture.PINCH_INDEX:
                 self._pinch_start = t
-            mid = ((lm[THUMB_TIP][0] + lm[INDEX_TIP][0]) / 2, (lm[THUMB_TIP][1] + lm[INDEX_TIP][1]) / 2)
             if self._pinch_start is None:
                 self._pinch_start = t
             if not self.state.dragging and t - self._pinch_start >= self.cfg.drag_hold_s:
                 self._act(actions, ("down",), "Drag start")
                 self.state.dragging = True
             if self.state.dragging:
-                self._move(*mid, actions)
+                self._move(lm[INDEX_MCP][0], lm[INDEX_MCP][1], actions)
                 self.state.status = "Dragging"
             else:
                 self.state.status = "Pinch: release for left click, hold to drag"

@@ -50,7 +50,7 @@ class App(tk.Tk):
         self.ctx = mp.get_context("spawn")
         self.smoothing = self.ctx.Value("d", defaults.smoothing)       # shared with the worker process
         self.mouse_on = self.ctx.Value("b", True)
-        self.area = self.ctx.Value("d", 0.80)                          # control-area size (fraction of image)
+        self.area = self.ctx.Value("d", 0.60)                          # control-area size (fraction of image)
         self.control_mouse = tk.BooleanVar(value=True)
         self.control_mouse.trace_add("write", lambda *_: setattr(self.mouse_on, "value", self.control_mouse.get()))
         self.proc = None
@@ -121,7 +121,7 @@ class App(tk.Tk):
         for col, (text, lo, hi, step, init, cb) in enumerate((
                 ("Smoothness (steadier)", 1, 10, 1, defaults.smoothing,
                  lambda v: setattr(self.smoothing, "value", float(v))),
-                ("Control area size %", 50, 95, 5, 80,
+                ("Control area size %", 40, 95, 5, 60,
                  lambda v: setattr(self.area, "value", float(v) / 100)))):
             box = tk.Frame(sliders, bg=PANEL)
             box.grid(row=0, column=col, sticky="ew", padx=(0, 8) if col == 0 else 0)
